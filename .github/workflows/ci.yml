@@ -1,39 +1,49 @@
 name: CI
 
+# Lint, formato y tests en cada push a develop/main y en cada PR.
+# El modelo de ramas es develop (integración) y main (release): no hay staging.
 on:
   push:
-    branches: ["**"]
+    branches: [main, develop]
   pull_request:
-    branches: ["**"]
 
 jobs:
-  analyze-and-test:
+  flutter:
     name: Analyze & Test
     runs-on: ubuntu-latest
-
+    # Tope (el default de GitHub es 6 h): normal: ~2 min.
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: subosito/flutter-action@v2
+      # Fijada a la versión con la que se desarrolla (ver `flutter --version`):
+      # evita que una Flutter más nueva del canal cambie análisis o formato.
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: 3.50.3
           cache: true
 
-      - name: Install dependencies
+      - name: Dependencias
         run: flutter pub get
 
-      - name: Analyze
-        run: flutter analyze --fatal-warnings
-
-      - name: Format check
+      - name: Formato
         run: dart format --output=none --set-exit-if-changed .
 
-      - name: Test
+      # `dart analyze --fatal-warnings`, no `flutter analyze`: este último
+      # falla también con infos, y Flutter marcó package:flutter/material.dart
+      # como deprecated apuntando a material_ui/material_ui.dart, un paquete que
+      # todavía no existe (no hay a dónde migrar: 18 infos imposibles de
+      # arreglar). dart analyze tolera infos y sigue bloqueando warnings/errores.
+      - name: Análisis (warnings bloquean, infos no)
+        run: dart analyze --fatal-warnings
+
+      - name: Tests
         run: flutter test --coverage
 
-      - name: Upload coverage
-        uses: actions/upload-artifact@v4
+      - name: Subir cobertura
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: coverage
           path: coverage/lcov.info
