@@ -56,8 +56,10 @@ jobs:
           keyPassword=${{ secrets.KEY_PASSWORD }}
           EOF
 
+      # --build-number por corrida: Play rechaza un versionCode repetido
+      # o menor. El nombre de versión sale de pubspec (lo sube release-please).
       - name: Build release AAB
-        run: flutter build appbundle --release
+        run: flutter build appbundle --release --build-number=${{ github.run_number }}
 
       # Clean up signing artifacts immediately after build
       - name: Remove signing files
