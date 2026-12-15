@@ -37,9 +37,6 @@ class _HidKeyboardCardState extends State<HidKeyboardCard> {
   @override
   void initState() {
     super.initState();
-    _states = _hid.stateChanges.listen((_) {
-      if (mounted) setState(() {});
-    });
     unawaited(_check());
   }
 
@@ -57,6 +54,13 @@ class _HidKeyboardCardState extends State<HidKeyboardCard> {
       _supported = supported;
       _checked = true;
     });
+    // Only now subscribe: on a platform without the native channel (Linux,
+    // web, iOS) listening to the event stream throws MissingPluginException.
+    if (supported) {
+      _states = _hid.stateChanges.listen((_) {
+        if (mounted) setState(() {});
+      });
+    }
   }
 
   Future<void> _run(Future<void> Function() action) async {
