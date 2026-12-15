@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../config/app_theme.dart';
@@ -167,9 +169,28 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
     };
 
     service.onConnectionChanged = (connected) {
+      if (!mounted) return;
       setState(() {
         _isConnected = connected;
       });
+      // Remember the TV only once it has actually accepted the connection.
+      // Samsung confirms asynchronously (its ready event) long after
+      // connectToTV() returns, so the old "save right after the await" never
+      // fired for it and the field kept offering a stale IP. Saving here, from
+      // the confirmed-connection callback, records the real last connection.
+      if (connected) {
+        final ip = _ipController.text.trim();
+        final brand = _selectedBrand;
+        if (brand != null && ip.isNotEmpty && ip != 'demo' && ip != '0.0.0.0') {
+          unawaited(
+            AppPreferences.saveLastTV(
+              brand: brand,
+              ipAddress: ip,
+              tvName: _tvName,
+            ),
+          );
+        }
+      }
     };
   }
 
@@ -269,16 +290,9 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
     setState(() {
       _tvName = '${_selectedBrand?.toUpperCase() ?? 'TV'} ($ipAddress)';
     });
+    // The connection is saved from onConnectionChanged once the TV confirms
+    // it (Samsung accepts asynchronously, so isConnected is still false here).
     await _tvService!.connectToTV(ipAddress, _tvName);
-
-    // Save successful connection
-    if (_tvService!.isConnected) {
-      await AppPreferences.saveLastTV(
-        brand: _selectedBrand!,
-        ipAddress: ipAddress,
-        tvName: _tvName,
-      );
-    }
   }
 
   void _disconnectFromTV() {
