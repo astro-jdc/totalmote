@@ -41,11 +41,31 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.totalmote.app"
+        // Lo que se PUBLICA en las tiendas. El código (MainActivity, R,
+        // BuildConfig) vive en `namespace` = com.totalmote.app, que en AGP
+        // puede diferir del applicationId: así el paquete publicado coincide
+        // con Apple y Play (com.jdc.totalmote) sin mover el código Kotlin.
+        applicationId = "com.jdc.totalmote"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // Flavors por entorno. dev es OTRA app en las tiendas
+    // (com.jdc.totalmote.dev), para que una build de develop no pise la de
+    // producción. Build con: flutter build ... --flavor dev | prod
+    flavorDimensions += "env"
+    productFlavors {
+        create("prod") {
+            dimension = "env"
+            // applicationId = com.jdc.totalmote (hereda del defaultConfig)
+        }
+        create("dev") {
+            dimension = "env"
+            applicationIdSuffix = ".dev" // -> com.jdc.totalmote.dev
+            versionNameSuffix = "-dev"
+        }
     }
 
     buildTypes {

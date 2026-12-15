@@ -59,7 +59,7 @@ jobs:
       # --build-number por corrida: Play rechaza un versionCode repetido
       # o menor. El nombre de versión sale de pubspec (lo sube release-please).
       - name: Build release AAB
-        run: flutter build appbundle --release --build-number=${{ github.run_number }}
+        run: flutter build appbundle --release --flavor prod --build-number=${{ github.run_number }}
 
       # Clean up signing artifacts immediately after build
       - name: Remove signing files
@@ -108,7 +108,7 @@ jobs:
       # Replace with 'flutter build ipa' + Fastlane match once
       # App Store Connect certificates are set up.
       - name: Build iOS (no-codesign)
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --flavor prod
 
       - name: Upload iOS build artifact
         uses: actions/upload-artifact@v4
