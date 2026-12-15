@@ -34,63 +34,59 @@ void main() {
     return;
   }
 
-  test(
-    'ask the TV for its installed apps',
-    () async {
-      final config = await loadShippedConfig('samsung');
-      final tokens = FileTokenStore('.dart_tool/totalmote_live_tv_token.json');
-      final token = await tokens.read(config.brand, tvIp);
+  test('ask the TV for its installed apps', () async {
+    final config = await loadShippedConfig('samsung');
+    final tokens = FileTokenStore('.dart_tool/totalmote_live_tv_token.json');
+    final token = await tokens.read(config.brand, tvIp);
 
-      final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
-      final channel = IOWebSocketChannel.connect(
-        Uri.parse(
-          config.connection.buildUri(
-            ipAddress: tvIp,
-            appName: AppConfig.appName,
-            token: token,
-          ),
+    final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
+    final channel = IOWebSocketChannel.connect(
+      Uri.parse(
+        config.connection.buildUri(
+          ipAddress: tvIp,
+          appName: AppConfig.appName,
+          token: token,
         ),
-        customClient: client,
-      );
-      await channel.ready;
+      ),
+      customClient: client,
+    );
+    await channel.ready;
 
-      final frames = <String>[];
-      final subscription = channel.stream.listen((raw) {
-        frames.add(raw as String);
-        stdout.writeln(
-          '  <- ${raw.length > 400 ? '${raw.substring(0, 400)}…' : raw}',
-        );
-      });
-
-      // Wait for the handshake before asking for anything.
-      await Future.delayed(const Duration(seconds: 3));
-
-      for (final request in [
-        // The template already in the shipped config.
-        config.generatePayload('get_app_info', params: {}),
-        // The same event with no data at all, in case the empty map is the
-        // reason it is ignored.
-        {
-          'method': 'ms.channel.emit',
-          'params': {'event': 'ed.installedApp.get', 'to': 'host'},
-        },
-      ]) {
-        stdout.writeln('  -> ${jsonEncode(request)}');
-        channel.sink.add(jsonEncode(request));
-        await Future.delayed(const Duration(seconds: 6));
-      }
-
-      await subscription.cancel();
-      await channel.sink.close();
-
-      stdout.writeln('  ── ${frames.length} frame(s) total ──');
-      final listed = frames.where((f) => f.contains('installedApp')).toList();
+    final frames = <String>[];
+    final subscription = channel.stream.listen((raw) {
+      frames.add(raw as String);
       stdout.writeln(
-        listed.isEmpty
-            ? '  The TV never answered ed.installedApp.get.'
-            : '  App list received: ${listed.length} frame(s)',
+        '  <- ${raw.length > 400 ? '${raw.substring(0, 400)}…' : raw}',
       );
-    },
-    timeout: const Timeout(Duration(seconds: 90)),
-  );
+    });
+
+    // Wait for the handshake before asking for anything.
+    await Future.delayed(const Duration(seconds: 3));
+
+    for (final request in [
+      // The template already in the shipped config.
+      config.generatePayload('get_app_info', params: {}),
+      // The same event with no data at all, in case the empty map is the
+      // reason it is ignored.
+      {
+        'method': 'ms.channel.emit',
+        'params': {'event': 'ed.installedApp.get', 'to': 'host'},
+      },
+    ]) {
+      stdout.writeln('  -> ${jsonEncode(request)}');
+      channel.sink.add(jsonEncode(request));
+      await Future.delayed(const Duration(seconds: 6));
+    }
+
+    await subscription.cancel();
+    await channel.sink.close();
+
+    stdout.writeln('  ── ${frames.length} frame(s) total ──');
+    final listed = frames.where((f) => f.contains('installedApp')).toList();
+    stdout.writeln(
+      listed.isEmpty
+          ? '  The TV never answered ed.installedApp.get.'
+          : '  App list received: ${listed.length} frame(s)',
+    );
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

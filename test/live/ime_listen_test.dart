@@ -44,54 +44,52 @@ void main() {
     return;
   }
 
-  test(
-    'listen to the control channel',
-    () async {
-      final config = await loadShippedConfig('samsung');
-      final tokens = FileTokenStore('.dart_tool/totalmote_live_tv_token.json');
+  test('listen to the control channel', () async {
+    final config = await loadShippedConfig('samsung');
+    final tokens = FileTokenStore('.dart_tool/totalmote_live_tv_token.json');
 
-      // Preflight over REST before anything that makes the TV ask the user to
-      // allow the app: it proves the network is really reachable (the Flutter
-      // test binding silently answers 400 to everything) and that the TV is on.
-      final info = await TvRestClient(
-        ignoreSslCert: config.connection.ignoreSslCert,
-      ).get(config.rest!.buildUri('device_info', ipAddress: tvIp)!);
-      if (info == null) {
-        fail(
-          'No REST answer from $tvIp. Either the TV is off, or HTTP is stubbed '
-          'by the Flutter test binding. Nothing was sent to the TV.',
-        );
-      }
-      final device = info['device'] as Map<String, dynamic>;
-      stdout.writeln(
-        '  preflight OK: ${device['name']} '
-        '(imeSynced=${device['ImeSyncedSupport']})',
+    // Preflight over REST before anything that makes the TV ask the user to
+    // allow the app: it proves the network is really reachable (the Flutter
+    // test binding silently answers 400 to everything) and that the TV is on.
+    final info = await TvRestClient(
+      ignoreSslCert: config.connection.ignoreSslCert,
+    ).get(config.rest!.buildUri('device_info', ipAddress: tvIp)!);
+    if (info == null) {
+      fail(
+        'No REST answer from $tvIp. Either the TV is off, or HTTP is stubbed '
+        'by the Flutter test binding. Nothing was sent to the TV.',
       );
+    }
+    final device = info['device'] as Map<String, dynamic>;
+    stdout.writeln(
+      '  preflight OK: ${device['name']} '
+      '(imeSynced=${device['ImeSyncedSupport']})',
+    );
 
-      final token = await tokens.read(config.brand, tvIp);
-      stdout.writeln(
-        token == null
-            ? '  no stored token — the TV will ask you to allow the app'
-            : '  replaying stored token ${token.substring(0, 4)}...',
-      );
+    final token = await tokens.read(config.brand, tvIp);
+    stdout.writeln(
+      token == null
+          ? '  no stored token — the TV will ask you to allow the app'
+          : '  replaying stored token ${token.substring(0, 4)}...',
+    );
 
-      final uri = Uri.parse(
-        config.connection.buildUri(
-          ipAddress: tvIp,
-          appName: AppConfig.appName,
-          token: token,
-        ),
-      );
+    final uri = Uri.parse(
+      config.connection.buildUri(
+        ipAddress: tvIp,
+        appName: AppConfig.appName,
+        token: token,
+      ),
+    );
 
-      final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
-      final channel = IOWebSocketChannel.connect(uri, customClient: client);
-      await channel.ready;
+    final client = HttpClient()..badCertificateCallback = (_, _, _) => true;
+    final channel = IOWebSocketChannel.connect(uri, customClient: client);
+    await channel.ready;
 
-      final clock = Stopwatch()..start();
-      final events = <String, int>{};
-      var frames = 0;
+    final clock = Stopwatch()..start();
+    final events = <String, int>{};
+    var frames = 0;
 
-      stdout.writeln('''
+    stdout.writeln('''
   ── connected. Now, on the TV, with its own remote: ─────────────────
      1. open the TV's own search (the magnifier in Smart Hub) and type 2-3
         letters, then close it
@@ -100,41 +98,39 @@ void main() {
      Watching for ${watchSeconds}s...
   ────────────────────────────────────────────────────────────────────''');
 
-      final subscription = channel.stream.listen((raw) {
-        frames++;
-        final at = clock.elapsed.inMilliseconds;
-        String event = 'unparsed';
-        try {
-          final decoded = jsonDecode(raw as String);
-          if (decoded is Map && decoded['event'] != null) {
-            event = decoded['event'].toString();
-          }
-        } catch (_) {}
-        events[event] = (events[event] ?? 0) + 1;
+    final subscription = channel.stream.listen((raw) {
+      frames++;
+      final at = clock.elapsed.inMilliseconds;
+      String event = 'unparsed';
+      try {
+        final decoded = jsonDecode(raw as String);
+        if (decoded is Map && decoded['event'] != null) {
+          event = decoded['event'].toString();
+        }
+      } catch (_) {}
+      events[event] = (events[event] ?? 0) + 1;
 
-        // Print the whole frame: the shape of an IME message is the thing we do
-        // not know yet, so nothing gets filtered out here.
-        stdout.writeln('  +${at}ms  $raw');
-      });
+      // Print the whole frame: the shape of an IME message is the thing we do
+      // not know yet, so nothing gets filtered out here.
+      stdout.writeln('  +${at}ms  $raw');
+    });
 
-      await Future.delayed(Duration(seconds: watchSeconds));
-      await subscription.cancel();
-      await channel.sink.close();
+    await Future.delayed(Duration(seconds: watchSeconds));
+    await subscription.cancel();
+    await channel.sink.close();
 
-      stdout.writeln('  ── summary ─────────────────────────────────────────');
-      stdout.writeln('  $frames frame(s)');
-      for (final entry in events.entries) {
-        stdout.writeln('    ${entry.value}x  ${entry.key}');
-      }
-      if (events.keys.any((e) => e.contains('ime'))) {
-        stdout.writeln('  IME events ARRIVED — the TV reports focused fields.');
-      } else {
-        stdout.writeln(
-          '  NO ime* events — this TV does not announce text '
-          'fields on the remote channel.',
-        );
-      }
-    },
-    timeout: Timeout(Duration(seconds: watchSeconds + 60)),
-  );
+    stdout.writeln('  ── summary ─────────────────────────────────────────');
+    stdout.writeln('  $frames frame(s)');
+    for (final entry in events.entries) {
+      stdout.writeln('    ${entry.value}x  ${entry.key}');
+    }
+    if (events.keys.any((e) => e.contains('ime'))) {
+      stdout.writeln('  IME events ARRIVED — the TV reports focused fields.');
+    } else {
+      stdout.writeln(
+        '  NO ime* events — this TV does not announce text '
+        'fields on the remote channel.',
+      );
+    }
+  }, timeout: Timeout(Duration(seconds: watchSeconds + 60)));
 }

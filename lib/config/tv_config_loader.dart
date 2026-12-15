@@ -1,6 +1,5 @@
 import 'package:flutter/services.dart';
 import 'package:yaml/yaml.dart';
-import 'dart:convert';
 import '../models/tv_config_model.dart';
 import '../utils/app_logger.dart';
 
@@ -46,14 +45,15 @@ class TVConfigLoader {
     }
 
     try {
-      // Load the asset manifest
-      final manifestContent = await rootBundle.loadString('AssetManifest.json');
-      final Map<String, dynamic> manifestMap = json.decode(manifestContent);
+      // AssetManifest.json was removed from the bundle; the manifest is now
+      // binary and read through this API, which has been available since
+      // Flutter 3.13.
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
 
       // Find all YAML files in assets folder
       final brands = <String>[];
 
-      for (String key in manifestMap.keys) {
+      for (String key in manifest.listAssets()) {
         if (key.startsWith('assets/') && key.endsWith('.yaml')) {
           // Extract filename without path and extension
           final filename = key
