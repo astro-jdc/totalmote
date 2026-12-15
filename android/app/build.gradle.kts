@@ -61,3 +61,8 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // ContextCompat / ActivityCompat, for the runtime BLUETOOTH_CONNECT request.
+    implementation("androidx.core:core-ktx:1.13.1")
+}

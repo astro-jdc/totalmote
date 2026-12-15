@@ -10,6 +10,7 @@ import '../widgets/apps_card.dart';
 import '../widgets/connection_card.dart';
 import '../widgets/control_buttons_card.dart';
 import '../widgets/dpad_card.dart';
+import '../widgets/hid_keyboard_card.dart';
 import '../widgets/media_controls_card.dart';
 import '../widgets/remote_button.dart';
 import '../widgets/remote_card.dart';
@@ -556,6 +557,9 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
 
             // ── Typing tools, least used, so they sit at the bottom ───────
             TextInputCard(onShowDialog: _showTextInputDialog),
+            // Last because it is the fallback: it only matters for apps that
+            // discard what the remote protocol sends.
+            const HidKeyboardCard(),
             _buildActionButton(
               icon: Icons.keyboard,
               label: 'Open Keyboard',
