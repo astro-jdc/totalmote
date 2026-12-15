@@ -39,6 +39,11 @@ rest:
   port: 8001
   endpoints:
     device_info: /api/v2/
+    # VERIFIED on a QN65Q80BAPXPA: POST launches the app, GET returns its
+    # status. Needs the NUMERIC Samsung content id (keys below), not the
+    # tizen id (org.tizen.*), which 404s here.
+    launch_app: /api/v2/applications/{app_id}
+    app_status: /api/v2/applications/{app_id}
 
 authentication:
   type: basic
@@ -173,7 +178,7 @@ keys:
 
   # Apps and Multimedia
   browser: "org.tizen.browser"
-  netflix: "org.tizen.netflix-app"
+  netflix: "3201907018807"
   youtube: "111299001912"
   amazon_prime: "3201910019365"
   disney_plus: "3201901017640"
@@ -184,10 +189,10 @@ features:
   supports_text_input: true
   supports_mouse: false
   supports_voice: false
-  # MEASURED false on a QN65Q80BAPXPA (2022 firmware): every launch path is
-  # closed — REST /api/v2/applications 404s, the WebSocket ed.apps.launch event
-  # has no effect, DIAL POST answers 403, and KEY_NETFLIX / KEY_AMAZON /
-  # KEY_DISNEYPLUS / KEY_APPS / KEY_APP_LIST do nothing (test/live/
-  # app_key_probe_test.dart). Older models that can launch set this to true.
-  supports_apps: false
+  # VERIFIED true on a QN65Q80BAPXPA: POST /api/v2/applications/{numeric_id}
+  # launches the app (DIAL flips to running). The WebSocket paths are dead on
+  # this firmware (ed.apps.launch is ignored, ms.application.start returns
+  # ms.error), so openApp() relies on the REST endpoint above; app ids must be
+  # the numeric Samsung content ids, not org.tizen.* (which 404).
+  supports_apps: true
   supports_power_on: false  # Most Samsung TVs don't support power on via network

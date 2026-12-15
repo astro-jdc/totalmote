@@ -270,9 +270,9 @@ void main() {
     });
 
     test('is refused when the TV cannot launch apps', () async {
-      // The shipped Samsung config sets supports_apps: false because every
-      // launch path is closed on 2022 firmware; the app must say so instead of
-      // silently doing nothing.
+      // A TV whose config declares supports_apps: false (an older set, or one
+      // with every launch path closed) must say so instead of silently doing
+      // nothing.
       final unable = WSTVService(
         makeSamsungConfig(
           wsProtocol: 'ws',

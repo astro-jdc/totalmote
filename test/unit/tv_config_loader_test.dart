@@ -31,12 +31,17 @@ void main() {
       config.rest!.buildUri('device_info', ipAddress: '10.0.0.5').toString(),
       'http://10.0.0.5:8001/api/v2/',
     );
-    // Measured 404 on a 2022 QN65Q80BA, so the shipped config must not point
-    // at it: openApp() would burn a round trip before falling back.
+    // VERIFIED launching over this endpoint on a 2022 QN65Q80BA with the
+    // numeric Samsung content id.
     expect(
-      config.rest!.buildUri('launch_app', ipAddress: '10.0.0.5'),
-      isNull,
-      reason: 'Samsung dropped /api/v2/applications on 2022 firmware',
+      config.rest!
+          .buildUri(
+            'launch_app',
+            ipAddress: '10.0.0.5',
+            params: {'app_id': '3201907018807'},
+          )
+          .toString(),
+      'http://10.0.0.5:8001/api/v2/applications/3201907018807',
     );
   });
 }

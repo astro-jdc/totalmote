@@ -177,47 +177,70 @@ void main() {
     );
   });
 
-  test(
-    'a key press reaches the TV',
-    () async {
-      final service = await session();
+  test('a key press reaches the TV', () async {
+    final service = await session();
 
-      // Volume up then down, so the TV ends exactly where it started.
-      service.sendKey('volume_up');
-      await Future.delayed(const Duration(milliseconds: 600));
-      service.sendKey('volume_down');
-      await Future.delayed(const Duration(milliseconds: 600));
+    // Volume up then down, so the TV ends exactly where it started.
+    service.sendKey('volume_up');
+    await Future.delayed(const Duration(milliseconds: 600));
+    service.sendKey('volume_down');
+    await Future.delayed(const Duration(milliseconds: 600));
 
-      // The TV does not acknowledge keys; staying connected is the signal that
-      // it accepted the payload rather than closing the channel on a bad one.
-      expect(service.isConnected, isTrue);
-      stdout.writeln('  sent volume_up + volume_down, channel still open');
-    },
-    skip: runSideEffects ? null : 'TV_SIDE_EFFECTS=false',
-  );
+    // The TV does not acknowledge keys; staying connected is the signal that
+    // it accepted the payload rather than closing the channel on a bad one.
+    expect(service.isConnected, isTrue);
+    stdout.writeln('  sent volume_up + volume_down, channel still open');
+  }, skip: runSideEffects ? null : 'TV_SIDE_EFFECTS=false');
 
   test('launches an app', () async {
     final service = await session();
     final appId = config.getKeyCode(launchApp)!;
 
+    // Ask the TV itself whether the app is up, over DIAL on port 8080, which
+    // reports real running/stopped state with a plain GET. 'YouTube' and
+    // 'Netflix' are the names DIAL registers.
+    final dialName = launchApp == 'youtube' ? 'YouTube' : 'Netflix';
+    expect(
+      await dialState(dialName),
+      'stopped',
+      reason: 'start from a known state; close $dialName on the TV first',
+    );
+
     await service.openApp(launchApp);
-    await Future.delayed(const Duration(seconds: 2));
 
-    // This firmware answers 404 on /api/v2/applications/<id>, so there is no
-    // way to ask the TV whether the app came up. The channel staying open is
-    // the only machine-checkable signal; the rest is a human looking at it.
+    // Poll DIAL rather than sleeping a fixed time; the app takes a few seconds.
+    var state = 'stopped';
+    for (var i = 0; i < 15 && state != 'running'; i++) {
+      await Future.delayed(const Duration(seconds: 1));
+      state = await dialState(dialName) ?? 'unknown';
+    }
+
     expect(service.isConnected, isTrue);
-
-    final status = config.rest!.buildUri(
-      'app_status',
-      ipAddress: tvIp,
-      params: {'app_id': appId},
+    expect(
+      state,
+      'running',
+      reason: 'openApp($launchApp) -> id $appId should launch it over REST',
     );
-    stdout.writeln(
-      status == null
-          ? '  sent launch for $launchApp ($appId) — this TV cannot report '
-                'app state, so CHECK THE SCREEN'
-          : '  app_status endpoint is configured: $status',
-    );
+    stdout.writeln('  $dialName launched via REST (id $appId), DIAL: running');
   }, skip: runSideEffects ? null : 'TV_SIDE_EFFECTS=false');
+}
+
+/// The DIAL-reported state of [app] ('running' / 'stopped'), or null.
+Future<String?> dialState(String app) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 4);
+  try {
+    final request = await client.getUrl(
+      Uri.parse('http://$tvIp:8080/ws/app/${Uri.encodeComponent(app)}'),
+    );
+    final response = await request.close();
+    if (response.statusCode != 200) return null;
+    final body = await response
+        .transform(const SystemEncoding().decoder)
+        .join();
+    return RegExp(r'<state>(\w+)</state>').firstMatch(body)?.group(1);
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
 }
