@@ -1,31 +1,38 @@
-import 'generic_tv_service.dart';
-import 'dart:io';
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:web_socket_channel/io.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+
 import '../models/tv_device.dart';
 import '../utils/app_logger.dart';
+import 'generic_tv_service.dart';
+import 'tv_rest_client.dart';
+import 'tv_token_store.dart';
 
 class WSTVService extends GenericTVService {
+  final TVTokenStore _tokenStore;
+  final TvRestClient _rest;
+
   WebSocketChannel? _channel;
+  Timer? _handshakeTimeout;
+  final List<({Map<String, dynamic> payload, String description})> _sendQueue =
+      [];
+  bool _pumping = false;
   bool _isConnected = false;
+  String _ipAddress = '';
+  String _tvName = '';
   String _clientKey = ''; // For LG TVs
 
-  // WSTVService(this.config);
-  WSTVService(super.config, {required super.appName});
+  WSTVService(super.config, {required super.appName, TVTokenStore? tokenStore})
+    : _tokenStore = tokenStore ?? const PrefsTokenStore(),
+      _rest = TvRestClient(ignoreSslCert: config.connection.ignoreSslCert);
 
   @override
   bool get isConnected => _isConnected;
 
-  // Helper function to create insecure HTTP client for SSL bypass
-  HttpClient getInsecureHttpClient() {
-    HttpClient httpClient = HttpClient();
-    if (config.connection.ignoreSslCert) {
-      httpClient.badCertificateCallback =
-          (X509Certificate cert, String host, int port) => true;
-    }
-    return httpClient;
-  }
+  // ───────────────────────────────────────────────────────────── discovery ──
 
   @override
   Future<List<TVDevice>> scanForTVs(Function(String) onProgress) async {
@@ -125,6 +132,8 @@ class WSTVService extends GenericTVService {
     }
   }
 
+  // ──────────────────────────────────────────────────────────── connection ──
+
   @override
   Future<void> connectToTV(String ipAddress, String tvName) async {
     logger.i('═══════════════════════════════════════════════════════');
@@ -137,6 +146,9 @@ class WSTVService extends GenericTVService {
       return;
     }
 
+    _ipAddress = ipAddress;
+    _tvName = tvName;
+
     if (ipAddress == 'demo' || ipAddress == '0.0.0.0') {
       logger.d('Demo mode activated');
       _isConnected = true;
@@ -145,10 +157,16 @@ class WSTVService extends GenericTVService {
       return;
     }
 
-    // Build URI using template from config
+    // A previously stored pairing token keeps the TV from prompting again.
+    final token = await _tokenStore.read(config.brand, ipAddress);
+    if (token != null && token.isNotEmpty) {
+      logger.i('Reusing stored pairing token for $ipAddress');
+    }
+
     final uriString = config.connection.buildUri(
       ipAddress: ipAddress,
       appName: appName,
+      token: token,
     );
     final Uri uri = Uri.parse(uriString);
 
@@ -156,59 +174,101 @@ class WSTVService extends GenericTVService {
     logger.i('Connecting to: $uriString');
 
     try {
-      WebSocketChannel channel;
-
-      if (config.connection.requiresSsl && config.connection.ignoreSslCert) {
-        final HttpClient insecureClient = getInsecureHttpClient();
-        channel = IOWebSocketChannel.connect(
-          uri,
-          customClient: insecureClient,
-          pingInterval: config.connection.pingIntervalSeconds != null
-              ? Duration(seconds: config.connection.pingIntervalSeconds!)
-              : null,
-        );
-      } else {
-        channel = IOWebSocketChannel.connect(
-          uri,
-          pingInterval: config.connection.pingIntervalSeconds != null
-              ? Duration(seconds: config.connection.pingIntervalSeconds!)
-              : null,
-        );
-      }
-
+      final WebSocketChannel channel = _openChannel(uri);
       await channel.ready;
-
       _channel = channel;
 
       logger.i('✓ WebSocket connection established');
 
-      // Handle LG registration if needed
-      if (config.registration != null) {
-        _sendLGRegistration();
-      } else {
-        _isConnected = true;
-        onConnectionChanged?.call(true);
-        onStatusChanged?.call('Connected to $tvName!');
-      }
-
-      _channel!.stream.listen(
-        (data) {
-          logger.d('TV Message: $data');
-          _handleTVMessage(data);
-        },
+      // Listen before any handshake so the accept message cannot be missed.
+      channel.stream.listen(
+        _handleTVMessage,
+        // Both fire after our own disconnect() closes the sink. It clears
+        // _channel, so this guard keeps the real reason (a rejected pairing,
+        // a handshake timeout) from being overwritten by a generic one.
         onError: (error) {
+          if (_channel == null) return;
           logger.e('WebSocket error', error: error);
           disconnect('Connection error: ${error.toString()}');
         },
         onDone: () {
+          if (_channel == null) return;
           logger.i('WebSocket connection closed by TV');
           disconnect('Disconnected from TV.');
         },
       );
+
+      if (config.registration != null) {
+        // LG: pair explicitly, then wait for the "registered" reply.
+        _sendLGRegistration();
+        _awaitHandshake('Waiting for the TV to accept the pairing request...');
+      } else if (config.authentication.readyEvent != null) {
+        // Samsung: an open socket is not an accepted connection — the TV only
+        // starts honouring commands after it emits its ready event.
+        _awaitHandshake('Waiting for the TV to accept this device...');
+      } else {
+        _markConnected();
+      }
     } catch (e) {
       logger.e('Failed to connect to TV', error: e);
       disconnect('Failed to connect. Check IP, Port, and Network. Error: $e');
     }
+  }
+
+  WebSocketChannel _openChannel(Uri uri) {
+    final pingInterval = config.connection.pingIntervalSeconds != null
+        ? Duration(seconds: config.connection.pingIntervalSeconds!)
+        : null;
+
+    if (config.connection.requiresSsl && config.connection.ignoreSslCert) {
+      return IOWebSocketChannel.connect(
+        uri,
+        customClient: _insecureHttpClient(),
+        pingInterval: pingInterval,
+      );
+    }
+
+    return IOWebSocketChannel.connect(uri, pingInterval: pingInterval);
+  }
+
+  /// Samsung sets serve the remote API over a self-signed certificate.
+  HttpClient _insecureHttpClient() {
+    final client = HttpClient();
+    if (config.connection.ignoreSslCert) {
+      client.badCertificateCallback = (_, _, _) => true;
+    }
+    return client;
+  }
+
+  /// Holds the UI in "connecting" until the TV confirms, and gives up after
+  /// the configured timeout instead of waiting forever.
+  void _awaitHandshake(String message) {
+    onStatusChanged?.call(message);
+
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = Timer(
+      Duration(seconds: config.connection.timeoutSeconds),
+      () {
+        if (_isConnected) return;
+        logger.w(
+          'Handshake timed out after ${config.connection.timeoutSeconds}s',
+        );
+        disconnect(
+          'The TV never accepted the connection. Approve the prompt '
+          'on screen and try again.',
+        );
+      },
+    );
+  }
+
+  void _markConnected() {
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = null;
+    _isConnected = true;
+    onConnectionChanged?.call(true);
+    onStatusChanged?.call(
+      _tvName.isEmpty ? 'Connected!' : 'Connected to $_tvName!',
+    );
   }
 
   void _sendLGRegistration() {
@@ -224,29 +284,91 @@ class WSTVService extends GenericTVService {
     logger.d('Sent LG registration request');
   }
 
-  void _handleTVMessage(dynamic data) {
-    try {
-      final message = jsonDecode(data);
+  Future<void> _handleTVMessage(dynamic data) async {
+    logger.d('TV Message: $data');
 
-      // Handle LG registration response
-      if (message['type'] == 'registered') {
-        _clientKey = message['payload']?['client-key'] ?? '';
-        _isConnected = true;
-        onConnectionChanged?.call(true);
-        onStatusChanged?.call('Connected and paired!');
-        logger.i('Registration successful. Client key: $_clientKey');
-        // TODO: Save _clientKey to persistent storage
-      } else if (message['type'] == 'error') {
-        logger.e('TV error: ${message['error']}');
-        onStatusChanged?.call('Error: ${message['error']}');
-      }
+    Map<String, dynamic> message;
+    try {
+      final decoded = jsonDecode(data);
+      if (decoded is! Map<String, dynamic>) return;
+      message = decoded;
     } catch (e) {
       logger.w('Could not parse TV message: $e');
+      return;
     }
+
+    final auth = config.authentication;
+
+    // The TV accepted us — persist the token it handed back, if any.
+    if (auth.readyEvent != null && message['event'] == auth.readyEvent) {
+      final token = _extractToken(message);
+      if (token != null && token.isNotEmpty) {
+        await _tokenStore.write(config.brand, _ipAddress, token);
+        logger.i('Stored pairing token for $_ipAddress');
+      }
+      logger.i('TV accepted the connection');
+      _markConnected();
+      return;
+    }
+
+    if (auth.timeoutEvent != null && message['event'] == auth.timeoutEvent) {
+      logger.w('Nobody answered the pairing prompt on the TV');
+      disconnect(
+        'Nobody accepted the prompt on the TV. Press Connect again and '
+        'approve it on screen.',
+      );
+      return;
+    }
+
+    if (auth.unauthorizedEvent != null &&
+        message['event'] == auth.unauthorizedEvent) {
+      logger.w('TV rejected this device');
+      disconnect(
+        'The TV rejected this device. Remove it from the TV\'s device '
+        'manager and try again.',
+      );
+      return;
+    }
+
+    // LG registration reply.
+    if (message['type'] == 'registered') {
+      _clientKey = message['payload']?['client-key'] ?? '';
+      logger.i('Registration successful. Client key: $_clientKey');
+      if (_clientKey.isNotEmpty) {
+        await _tokenStore.write(config.brand, _ipAddress, _clientKey);
+      }
+      _markConnected();
+      return;
+    }
+
+    if (message['type'] == 'error') {
+      logger.e('TV error: ${message['error']}');
+      onStatusChanged?.call('Error: ${message['error']}');
+    }
+  }
+
+  /// Reads the token from the message using the dot path in the config
+  /// (`token_field: data.token`).
+  String? _extractToken(Map<String, dynamic> message) {
+    final path = config.authentication.tokenField;
+    if (path == null) return null;
+
+    dynamic value = message;
+    for (final segment in path.split('.')) {
+      if (value is Map && value.containsKey(segment)) {
+        value = value[segment];
+      } else {
+        return null;
+      }
+    }
+    return value?.toString();
   }
 
   @override
   void disconnect([String? message]) {
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = null;
+    _sendQueue.clear();
     _channel?.sink.close(1000, 'User Disconnected');
     _isConnected = false;
     onConnectionChanged?.call(false);
@@ -255,13 +377,11 @@ class WSTVService extends GenericTVService {
     logger.i('Disconnected from ${config.brand} TV');
   }
 
+  // ────────────────────────────────────────────────────────────── commands ──
+
   @override
   void sendKey(String key) {
-    if (_channel == null || !_isConnected) {
-      logger.w('Cannot send command - not connected to TV');
-      onStatusChanged?.call('Cannot send command: Not connected.');
-      return;
-    }
+    if (!_ensureConnected('send command')) return;
 
     final keyCode = config.getKeyCode(key);
     if (keyCode == null) {
@@ -270,17 +390,7 @@ class WSTVService extends GenericTVService {
       return;
     }
 
-    final params = {'key': keyCode};
-
-    final Map<String, dynamic> payload = config.generatePayloadKey(
-      params: params,
-    );
-
-    // Debug: Show the generated payload
-    logger.d('Generated payload for key "$key": ${jsonEncode(payload)}');
-
-    _channel!.sink.add(jsonEncode(payload));
-    logger.d('Sent command: $key -> $keyCode');
+    _send('remote_key', {'key': keyCode}, description: 'key "$key"');
   }
 
   @override
@@ -295,69 +405,144 @@ class WSTVService extends GenericTVService {
       throw Exception('Text input not supported');
     }
 
-    final params = {'text': text};
-
-    final Map<String, dynamic> payload = config.generatePayloadText(
-      params: params,
-    );
-
-    // Debug: Show the generated payload
-    logger.d('Generated payload for text "$text": ${jsonEncode(payload)}');
-
-    _channel!.sink.add(jsonEncode(payload));
-    logger.d('Sent text: $text');
+    _send('text_input', {'text': text}, description: 'text "$text"');
   }
 
   @override
-  void openApp(String tvAppName) {
-    if (_channel == null || !_isConnected) {
-      logger.w('Cannot launch app - not connected to TV');
-      onStatusChanged?.call('Cannot launch app: Not connected.');
+  Future<void> openApp(String appKey) async {
+    if (!_ensureConnected('launch app')) return;
+
+    if (!config.features.supportsApps) {
+      logger.w('${config.brand} cannot launch apps over the network');
+      onStatusChanged?.call(
+        '${config.brand} cannot launch apps over the network',
+      );
       return;
     }
 
-    final appId = config.getKeyCode(tvAppName);
+    final appId = config.getKeyCode(appKey);
     if (appId == null) {
-      logger.w('Unknown app: $tvAppName for ${config.brand}');
+      logger.w('Unknown app: $appKey for ${config.brand}');
+      onStatusChanged?.call('App "$appKey" not supported by ${config.brand}');
       return;
     }
 
-    final params = {'app_id': appId, 'action_type': "DEEP_LINK"};
-    final Map<String, dynamic> payload = config.generatePayloadApp(
-      params: params,
+    // 2021+ Samsung sets ignore the WebSocket launch event; REST is the path
+    // that actually starts an app. Fall back to the socket for older models.
+    final restUri = config.rest?.buildUri(
+      'launch_app',
+      ipAddress: _ipAddress,
+      params: {'app_id': appId},
     );
 
-    logger.d('Generated app launch payload: ${jsonEncode(payload)}');
-    _channel!.sink.add(jsonEncode(payload));
-    logger.d('Sent app launch: $appName -> $appId');
+    if (restUri != null) {
+      final response = await _rest.post(restUri);
+      if (response != null) {
+        logger.d('Launched $appKey ($appId) over REST');
+        return;
+      }
+      logger.w('REST launch of $appKey failed, falling back to WebSocket');
+    }
+
+    _send('launch_app', {
+      'app_id': appId,
+      'action_type': 'DEEP_LINK',
+    }, description: 'app launch $appKey -> $appId');
   }
 
   @override
-  void openBrowser({String? url}) {
-    if (_channel == null || !_isConnected) {
-      logger.w('Cannot launch browser - not connected to TV');
-      onStatusChanged?.call('Cannot launch browser: Not connected.');
+  Future<void> openBrowser({String? url}) async {
+    if (!_ensureConnected('launch browser')) return;
+
+    final appId = config.getKeyCode('browser');
+    if (appId == null) {
+      logger.w('No browser app configured for ${config.brand}');
+      onStatusChanged?.call('${config.brand} has no browser configured');
       return;
     }
 
-    final appId = config.getKeyCode('browser') ?? 'org.tizen.browser';
+    // Opening a plain browser is a normal app launch; only a deep link to a
+    // URL needs the WebSocket payload that carries the metaTag.
+    if (url == null || url.isEmpty) {
+      await openApp('browser');
+      return;
+    }
 
-    final params = {
+    _send('launch_app', {
       'app_id': appId,
-      'action_type': "NATIVE_LAUNCH",
-      'meta_tag': url != null ? {'url': url} : null,
-    };
-    final Map<String, dynamic> payload = config.generatePayloadApp(
-      params: params,
-    );
+      'action_type': 'NATIVE_LAUNCH',
+      'meta_tag': {'url': url},
+    }, description: 'browser at $url');
+  }
 
-    logger.d('Browser launch payload: ${jsonEncode(payload)}');
-    _channel!.sink.add(jsonEncode(payload));
-    logger.d('Opening URL: $url');
+  /// Builds a payload from the named template and queues it for sending.
+  void _send(
+    String template,
+    Map<String, dynamic> params, {
+    required String description,
+  }) {
+    if (!config.hasPayload(template)) {
+      logger.w('${config.brand} config has no "$template" payload');
+      onStatusChanged?.call('${config.brand} does not support this command');
+      return;
+    }
+
+    _sendQueue.add((
+      payload: config.generatePayload(template, params: params),
+      description: description,
+    ));
+    _pumpQueue();
+  }
+
+  /// Drains the queue, leaving `send_delay_ms` between commands.
+  ///
+  /// Samsung silently drops keys that arrive back to back, which is what makes
+  /// a typed word lose letters. With a delay of 0 the first command still goes
+  /// out synchronously, so single presses stay immediate.
+  Future<void> _pumpQueue() async {
+    if (_pumping) return;
+    _pumping = true;
+
+    final delay = Duration(milliseconds: config.connection.sendDelayMs);
+
+    try {
+      while (_sendQueue.isNotEmpty) {
+        final channel = _channel;
+        if (channel == null || !_isConnected) {
+          logger.w(
+            'Dropped ${_sendQueue.length} queued command(s): '
+            'connection went away',
+          );
+          _sendQueue.clear();
+          return;
+        }
+
+        final command = _sendQueue.removeAt(0);
+        logger.d(
+          'Sending ${command.description}: ${jsonEncode(command.payload)}',
+        );
+        channel.sink.add(jsonEncode(command.payload));
+
+        if (_sendQueue.isNotEmpty && delay > Duration.zero) {
+          await Future.delayed(delay);
+        }
+      }
+    } finally {
+      _pumping = false;
+    }
+  }
+
+  bool _ensureConnected(String action) {
+    if (_channel != null && _isConnected) return true;
+
+    logger.w('Cannot $action - not connected to TV');
+    onStatusChanged?.call('Cannot $action: Not connected.');
+    return false;
   }
 
   @override
   void dispose() {
+    _handshakeTimeout?.cancel();
     _channel?.sink.close();
     logger.i('${config.brand} TVService disposed');
   }

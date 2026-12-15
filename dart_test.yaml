@@ -1,0 +1,6 @@
+# Tests tagged "live" talk to a real TV on the network. They skip themselves
+# unless --dart-define=TV_IP=<address> is supplied, so `flutter test` and CI
+# stay offline; declaring the tag here keeps the runner from warning about it.
+tags:
+  live:
+    description: Requires a real Samsung TV reachable on the network.

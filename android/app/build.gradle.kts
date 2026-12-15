@@ -1,10 +1,11 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // Kotlin support ships inside AGP 9; applying kotlin-android as well
+    // fails with "extension already registered with that name".
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -26,12 +27,8 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
-    }
-
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     signingConfigs {
@@ -44,11 +41,31 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.totalmote.app"
+        // Lo que se PUBLICA en las tiendas. El código (MainActivity, R,
+        // BuildConfig) vive en `namespace` = com.totalmote.app, que en AGP
+        // puede diferir del applicationId: así el paquete publicado coincide
+        // con Apple y Play (com.jdc.totalmote) sin mover el código Kotlin.
+        applicationId = "com.jdc.totalmote"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // Flavors por entorno. dev es OTRA app en las tiendas
+    // (com.jdc.totalmote.dev), para que una build de develop no pise la de
+    // producción. Build con: flutter build ... --flavor dev | prod
+    flavorDimensions += "env"
+    productFlavors {
+        create("prod") {
+            dimension = "env"
+            // applicationId = com.jdc.totalmote (hereda del defaultConfig)
+        }
+        create("dev") {
+            dimension = "env"
+            applicationIdSuffix = ".dev" // -> com.jdc.totalmote.dev
+            versionNameSuffix = "-dev"
+        }
     }
 
     buildTypes {
@@ -58,6 +75,19 @@ android {
     }
 }
 
+// AGP 9 removed the kotlinOptions block; the Kotlin toolchain is configured
+// through its own extension now.
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+    }
+}
+
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // ContextCompat / ActivityCompat, for the runtime BLUETOOTH_CONNECT request.
+    implementation("androidx.core:core-ktx:1.13.1")
 }

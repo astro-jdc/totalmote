@@ -1,0 +1,23 @@
+name: Release Please
+
+# Versionado automático a partir de los conventional commits (feat/fix/…).
+# release-please mantiene un PR de release con la próxima versión semver y el
+# CHANGELOG; al mergearlo sube la versión en pubspec.yaml, crea el tag vX.Y.Z y
+# el GitHub Release. Ese tag dispara build.yml (AAB firmado): todo encadenado.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write # crear el commit de versión, el tag y el release
+  pull-requests: write # abrir/actualizar el PR de release
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    # Tope (el default de GitHub es 6 h): normal: <1 min.
+    timeout-minutes: 10
+    steps:
+      # Modo manifest: lee release-please-config.json y
+      # .release-please-manifest.json del repo.
+      - uses: googleapis/release-please-action@5c625bfb5d1ff62eadeeb3772007f7f66fdcf071 # v4

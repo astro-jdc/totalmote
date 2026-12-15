@@ -7,19 +7,56 @@ description: Samsung Smart TV with WebSocket Remote Control API
 connection:
   protocol: wss  # WebSocket Secure
   port: 8002
+  # NOTE: 8001 in plain ws answers ms.channel.unauthorized on a QN65Q80BA, so
+  # it is no fallback on this generation. Kept only for older models.
   fallback_port: 8001
   path: /api/v2/channels/samsung.remote.control
-  timeout_seconds: 10
+  # Long enough for someone to reach the TV and accept the pairing prompt;
+  # measured at 4-6s when standing in front of it.
+  timeout_seconds: 30
   ping_interval_seconds: 15
+  # The TV drops keys that arrive back to back; this paces queued commands so
+  # a typed word does not lose letters.
+  send_delay_ms: 60
   requires_ssl: true
   ignore_ssl_cert: true  # Samsung uses self-signed certificates
-  uri_template: '{protocol}://{ip}:{port}{path}?name={app_name_base64}'
+  # {token_query} expands to "&token=<stored token>" once the TV has paired.
+  uri_template: '{protocol}://{ip}:{port}{path}?name={app_name_base64}{token_query}'
+
+# REST side of the Tizen API.
+#
+# MEASURED on a QN65Q80BAPXPA (2022 firmware): /api/v2/ answers fine, but
+# /api/v2/applications/<appId> returns 404 for both POST and GET — Samsung
+# dropped the application endpoints on this generation. So only device_info is
+# declared here; with no launch_app endpoint, openApp() goes straight to the
+# WebSocket payload instead of wasting a round trip on a 404.
+#
+# Older models that still serve them can add:
+#   launch_app: /api/v2/applications/{app_id}
+#   app_status: /api/v2/applications/{app_id}
+rest:
+  scheme: http
+  port: 8001
+  endpoints:
+    device_info: /api/v2/
+    # VERIFIED on a QN65Q80BAPXPA: POST launches the app, GET returns its
+    # status. Needs the NUMERIC Samsung content id (keys below), not the
+    # tizen id (org.tizen.*), which 404s here.
+    launch_app: /api/v2/applications/{app_id}
+    app_status: /api/v2/applications/{app_id}
 
 authentication:
   type: basic
   app_name_encoding: base64
   requires_pairing: false
   pairing_prompt_on_tv: true
+  # The socket opening does not mean the user approved the on-screen prompt;
+  # the TV only honours commands after it emits ms.channel.connect.
+  ready_event: ms.channel.connect
+  token_field: data.token
+  unauthorized_event: ms.channel.unauthorized
+  # Sent when the prompt was left unanswered (seen on a real QN65Q80BA).
+  timeout_event: ms.channel.timeOut
 
 scan:
   ports:
@@ -140,8 +177,8 @@ keys:
 
 
   # Apps and Multimedia
-  browser: "org.tizen.browser"
-  netflix: "org.tizen.netflix-app"
+  browser: "3202010022079"  # "Internet" (verificado GET name:Internet); org.tizen.browser da 404 en REST
+  netflix: "3201907018807"
   youtube: "111299001912"
   amazon_prime: "3201910019365"
   disney_plus: "3201901017640"
@@ -152,5 +189,10 @@ features:
   supports_text_input: true
   supports_mouse: false
   supports_voice: false
-  supports_apps: false
+  # VERIFIED true on a QN65Q80BAPXPA: POST /api/v2/applications/{numeric_id}
+  # launches the app (DIAL flips to running). The WebSocket paths are dead on
+  # this firmware (ed.apps.launch is ignored, ms.application.start returns
+  # ms.error), so openApp() relies on the REST endpoint above; app ids must be
+  # the numeric Samsung content ids, not org.tizen.* (which 404).
+  supports_apps: true
   supports_power_on: false  # Most Samsung TVs don't support power on via network

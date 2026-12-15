@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import 'remote_button.dart';
+import 'remote_card.dart';
 
 class ControlButtonsCard extends StatelessWidget {
   final Function(String) onSendKey;
@@ -8,78 +10,40 @@ class ControlButtonsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      color: const Color(0xFF16213e),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                RemoteButton(
-                  icon: Icons.arrow_back,
-                  label: 'Back',
-                  onPressed: () => onSendKey('back'),
-                ),
-                RemoteButton(
-                  icon: Icons.home,
-                  label: 'Home',
-                  onPressed: () => onSendKey('home'),
-                ),
-                RemoteButton(
-                  icon: Icons.menu,
-                  label: 'Menu',
-                  onPressed: () => onSendKey('menu'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                RemoteButton(
-                  icon: Icons.volume_down,
-                  label: 'Vol-',
-                  onPressed: () => onSendKey('volume_down'),
-                ),
-                RemoteButton(
-                  icon: Icons.volume_mute,
-                  label: 'Mute',
-                  onPressed: () => onSendKey('mute'),
-                ),
-                RemoteButton(
-                  icon: Icons.volume_up,
-                  label: 'Vol+',
-                  onPressed: () => onSendKey('volume_up'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                RemoteButton(
-                  icon: Icons.arrow_upward,
-                  label: 'Ch+',
-                  onPressed: () => onSendKey('channel_up'),
-                ),
-                RemoteButton(
-                  icon: Icons.arrow_downward,
-                  label: 'Ch-',
-                  onPressed: () => onSendKey('channel_down'),
-                ),
-                RemoteButton(
-                  icon: Icons.input,
-                  label: 'Source',
-                  onPressed: () => onSendKey('source'),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+    return RemoteCard(
+      children: [
+        _row([
+          ('Back', Icons.arrow_back, 'back'),
+          ('Home', Icons.home, 'home'),
+          ('Menu', Icons.menu, 'menu'),
+        ]),
+        const SizedBox(height: 16),
+        _row([
+          ('Vol-', Icons.volume_down, 'volume_down'),
+          ('Mute', Icons.volume_mute, 'mute'),
+          ('Vol+', Icons.volume_up, 'volume_up'),
+        ]),
+        const SizedBox(height: 16),
+        _row([
+          ('Ch+', Icons.arrow_upward, 'channel_up'),
+          ('Ch-', Icons.arrow_downward, 'channel_down'),
+          ('Source', Icons.input, 'source'),
+        ]),
+      ],
+    );
+  }
+
+  Widget _row(List<(String, IconData, String)> buttons) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        for (final (label, icon, key) in buttons)
+          RemoteButton(
+            icon: icon,
+            label: label,
+            onPressed: () => onSendKey(key),
+          ),
+      ],
     );
   }
 }

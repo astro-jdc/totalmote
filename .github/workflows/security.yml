@@ -1,0 +1,79 @@
+# Seguridad: secretos, análisis estático de los workflows y dependencias
+# vulnerables. El repo es PÚBLICO, así que todo esto corre con los minutos
+# gratis de Actions.
+#
+# Bloquean (job en rojo):
+#   - Gitleaks: secretos en TODO el historial de git (un secreto borrado sigue
+#     en el historial). Falsos positivos revisados en .gitleaksignore.
+#   - Semgrep: los propios workflows de GitHub Actions (inyección de shell,
+#     permisos de más). Dart/Flutter no tiene reglas oficiales en Semgrep, así
+#     que el SAST se centra en los workflows y en patrones de secretos.
+# Informativo (no bloquea):
+#   - OSV-Scanner: vulnerabilidades en las dependencias de pubspec.lock (y
+#     cualquier otro lockfile). Se deja informativo porque suele avisar de
+#     transitivas sin arreglo disponible.
+#
+# CodeQL no aplica: no soporta Dart (aunque en un repo público sería gratis).
+#
+# Corre en cada push y PR a develop/main, y además cada lunes: aparecen
+# vulnerabilidades nuevas en dependencias aunque el código no cambie.
+name: Security
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 12 * * 1' # lunes, 12:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secretos (Gitleaks)
+    runs-on: ubuntu-latest
+    # Tope (el default de GitHub es 6 h): normal: <1 min.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # todo el historial: un secreto borrado sigue en git
+      - name: Gitleaks
+        run: |
+          # safe.directory: el repo pertenece al usuario del runner y gitleaks
+          # corre como otro usuario dentro del contenedor.
+          docker run --rm -v "$PWD:/repo" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            zricethezav/gitleaks:v8.30.1 \
+            git /repo --redact --no-banner --verbose \
+              --gitleaks-ignore-path /repo/.gitleaksignore
+
+  sast:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    # Tope (el default de GitHub es 6 h): normal: <1 min.
+    timeout-minutes: 10
+    container: semgrep/semgrep:1.184.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Semgrep
+        run: |
+          semgrep scan --metrics=off \
+            --config p/github-actions --config p/secrets \
+            --severity ERROR --severity WARNING --error
+
+  dependencies:
+    name: Dependencias (OSV, informativo)
+    runs-on: ubuntu-latest
+    # Tope (el default de GitHub es 6 h): normal: <1 min.
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: OSV-Scanner
+        run: |
+          docker run --rm -v "$PWD:/src" ghcr.io/google/osv-scanner:v2.7.1 \
+            scan source -r /src

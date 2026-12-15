@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../config/app_theme.dart';
+
 class KeyboardWidget extends StatelessWidget {
   final Function(String) onKeyPress;
 
@@ -10,7 +12,7 @@ class KeyboardWidget extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: const Color(0xFF16213e),
+        color: AppColors.cardBackground,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
@@ -50,7 +52,7 @@ class KeyboardWidget extends StatelessWidget {
           onPressed: () => onKeyPress(keyCommand),
           style: ElevatedButton.styleFrom(
             padding: EdgeInsets.zero,
-            backgroundColor: const Color(0xFF0f3460),
+            backgroundColor: AppColors.buttonSurface,
             foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(6),
@@ -114,7 +116,7 @@ class KeyboardWidget extends StatelessWidget {
               onPressed: () => onKeyPress('space'),
               style: ElevatedButton.styleFrom(
                 padding: EdgeInsets.zero,
-                backgroundColor: const Color(0xFF0f3460),
+                backgroundColor: AppColors.buttonSurface,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(6),

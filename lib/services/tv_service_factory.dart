@@ -1,10 +1,9 @@
-import '../config/tv_config_loader.dart';
-import 'generic_tv_service.dart';
-import 'ws_tv_service.dart';
-import 'rest_tv_service.dart';
-import 'google_tv_service.dart';
-import '../utils/app_logger.dart';
 import '../config/app_config.dart';
+import '../config/tv_config_loader.dart';
+import '../utils/app_logger.dart';
+import 'generic_tv_service.dart';
+import 'unimplemented_tv_service.dart';
+import 'ws_tv_service.dart';
 
 /// Factory class to create TV services based on brand
 class TVServiceFactory {
@@ -24,20 +23,12 @@ class TVServiceFactory {
       final config = await TVConfigLoader.loadConfig(brand);
 
       // Create service based on protocol
-      GenericTVService service;
-      switch (config.protocol.toLowerCase()) {
-        case 'websocket':
-          service = WSTVService(config, appName: AppConfig.appName);
-          break;
-        case 'rest':
-          service = RestTVService(config, appName: AppConfig.appName);
-          break;
-        case 'googletv':
-          service = GoogleTVService(config, appName: AppConfig.appName);
-          break;
-        default:
-          throw UnsupportedError('Protocol ${config.protocol} not supported');
-      }
+      final GenericTVService service = switch (config.protocol.toLowerCase()) {
+        'websocket' => WSTVService(config, appName: AppConfig.appName),
+        // Declared in YAML but not spoken yet — surfaced as a message in the
+        // UI rather than an exception that breaks brand selection.
+        _ => UnimplementedTVService(config, appName: AppConfig.appName),
+      };
 
       // Cache it
       _serviceCache[brand] = service;

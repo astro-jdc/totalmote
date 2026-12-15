@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../config/app_theme.dart';
 import '../services/tv_service_factory.dart';
 import '../utils/app_logger.dart';
 
@@ -96,7 +98,7 @@ class _YamlViewerScreenState extends State<YamlViewerScreen> {
           Card(
             margin: const EdgeInsets.all(16),
             elevation: 4,
-            color: const Color(0xFF16213e),
+            color: AppColors.cardBackground,
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -139,7 +141,7 @@ class _YamlViewerScreenState extends State<YamlViewerScreen> {
             child: Card(
               margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               elevation: 4,
-              color: const Color(0xFF0f1419),
+              color: AppColors.codeBackground,
               child: _yamlContent.isEmpty
                   ? const Center(child: Text('No content'))
                   : SingleChildScrollView(

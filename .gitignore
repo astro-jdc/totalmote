@@ -86,6 +86,7 @@ app.*.map.json
 # Android related
 **/android/**/gradle-wrapper.jar
 **/android/.gradle
+**/android/build/
 **/android/captures/
 **/android/gradlew
 **/android/gradlew.bat
@@ -93,6 +94,9 @@ app.*.map.json
 **/android/**/GeneratedPluginRegistrant.java
 **/android/key.properties
 *.jks
+*.keystore
+*.base64  # el base64 de un keystore ES el keystore
+*.p8      # App Store Connect API key
 
 # iOS related
 **/ios/**/*.mode1v3

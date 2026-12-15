@@ -2,6 +2,21 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- Acting as a Bluetooth keyboard, so text can reach apps like Netflix
+         that draw their own on-screen keyboard and ignore text sent over the
+         TV's remote protocol. BLUETOOTH_CONNECT is requested at runtime on
+         Android 12+; the two legacy permissions cover older releases. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_ADMIN"
+        android:maxSdkVersion="30" />
+    <uses-feature
+        android:name="android.hardware.bluetooth"
+        android:required="false" />
     <application
         android:label="Totalmote"
         android:name="${applicationName}"
