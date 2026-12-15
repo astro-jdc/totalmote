@@ -7,19 +7,51 @@ description: Samsung Smart TV with WebSocket Remote Control API
 connection:
   protocol: wss  # WebSocket Secure
   port: 8002
+  # NOTE: 8001 in plain ws answers ms.channel.unauthorized on a QN65Q80BA, so
+  # it is no fallback on this generation. Kept only for older models.
   fallback_port: 8001
   path: /api/v2/channels/samsung.remote.control
-  timeout_seconds: 10
+  # Long enough for someone to reach the TV and accept the pairing prompt;
+  # measured at 4-6s when standing in front of it.
+  timeout_seconds: 30
   ping_interval_seconds: 15
+  # The TV drops keys that arrive back to back; this paces queued commands so
+  # a typed word does not lose letters.
+  send_delay_ms: 60
   requires_ssl: true
   ignore_ssl_cert: true  # Samsung uses self-signed certificates
-  uri_template: '{protocol}://{ip}:{port}{path}?name={app_name_base64}'
+  # {token_query} expands to "&token=<stored token>" once the TV has paired.
+  uri_template: '{protocol}://{ip}:{port}{path}?name={app_name_base64}{token_query}'
+
+# REST side of the Tizen API.
+#
+# MEASURED on a QN65Q80BAPXPA (2022 firmware): /api/v2/ answers fine, but
+# /api/v2/applications/<appId> returns 404 for both POST and GET — Samsung
+# dropped the application endpoints on this generation. So only device_info is
+# declared here; with no launch_app endpoint, openApp() goes straight to the
+# WebSocket payload instead of wasting a round trip on a 404.
+#
+# Older models that still serve them can add:
+#   launch_app: /api/v2/applications/{app_id}
+#   app_status: /api/v2/applications/{app_id}
+rest:
+  scheme: http
+  port: 8001
+  endpoints:
+    device_info: /api/v2/
 
 authentication:
   type: basic
   app_name_encoding: base64
   requires_pairing: false
   pairing_prompt_on_tv: true
+  # The socket opening does not mean the user approved the on-screen prompt;
+  # the TV only honours commands after it emits ms.channel.connect.
+  ready_event: ms.channel.connect
+  token_field: data.token
+  unauthorized_event: ms.channel.unauthorized
+  # Sent when the prompt was left unanswered (seen on a real QN65Q80BA).
+  timeout_event: ms.channel.timeOut
 
 scan:
   ports:
@@ -152,5 +184,10 @@ features:
   supports_text_input: true
   supports_mouse: false
   supports_voice: false
+  # MEASURED false on a QN65Q80BAPXPA (2022 firmware): every launch path is
+  # closed — REST /api/v2/applications 404s, the WebSocket ed.apps.launch event
+  # has no effect, DIAL POST answers 403, and KEY_NETFLIX / KEY_AMAZON /
+  # KEY_DISNEYPLUS / KEY_APPS / KEY_APP_LIST do nothing (test/live/
+  # app_key_probe_test.dart). Older models that can launch set this to true.
   supports_apps: false
   supports_power_on: false  # Most Samsung TVs don't support power on via network

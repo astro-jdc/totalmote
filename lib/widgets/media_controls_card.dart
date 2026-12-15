@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+
 import 'remote_button.dart';
+import 'remote_card.dart';
 
 class MediaControlsCard extends StatelessWidget {
   final Function(String) onSendKey;
@@ -8,52 +10,32 @@ class MediaControlsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 4,
-      color: const Color(0xFF16213e),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
+    return RemoteCard(
+      title: 'Media Controls',
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
           children: [
-            const Text(
-              'Media Controls',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                RemoteButton(
-                  icon: Icons.fast_rewind,
-                  label: 'Rewind',
-                  onPressed: () => onSendKey('rewind'),
-                ),
-                RemoteButton(
-                  icon: Icons.play_arrow,
-                  label: 'Play',
-                  onPressed: () => onSendKey('play'),
-                ),
-                RemoteButton(
-                  icon: Icons.pause,
-                  label: 'Pause',
-                  onPressed: () => onSendKey('pause'),
-                ),
-                RemoteButton(
-                  icon: Icons.fast_forward,
-                  label: 'Forward',
-                  onPressed: () => onSendKey('fast_forward'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            RemoteButton(
-              icon: Icons.stop,
-              label: 'Stop',
-              onPressed: () => onSendKey('stop'),
-            ),
+            for (final (label, icon, key) in const [
+              ('Rewind', Icons.fast_rewind, 'rewind'),
+              ('Play', Icons.play_arrow, 'play'),
+              ('Pause', Icons.pause, 'pause'),
+              ('Forward', Icons.fast_forward, 'fast_forward'),
+            ])
+              RemoteButton(
+                icon: icon,
+                label: label,
+                onPressed: () => onSendKey(key),
+              ),
           ],
         ),
-      ),
+        const SizedBox(height: 12),
+        RemoteButton(
+          icon: Icons.stop,
+          label: 'Stop',
+          onPressed: () => onSendKey('stop'),
+        ),
+      ],
     );
   }
 }

@@ -1,5 +1,11 @@
 import 'dart:convert';
 
+/// Marker returned by [TVConfig._substitute] when a placeholder has no value.
+///
+/// The surrounding map or list drops the entry instead of shipping the literal
+/// `"{placeholder}"` to the TV, which is what silently broke app launching.
+const Object _unresolved = Object();
+
 class TVConfig {
   final String brand;
   final String modelName;
@@ -12,6 +18,7 @@ class TVConfig {
   final Map<String, dynamic> payloads;
   final Map<String, dynamic> keys;
   final FeaturesConfig features;
+  final RestConfig? rest;
   final Map<String, dynamic>? registration;
 
   TVConfig({
@@ -26,6 +33,7 @@ class TVConfig {
     required this.payloads,
     required this.keys,
     required this.features,
+    this.rest,
     this.registration,
   });
 
@@ -46,6 +54,7 @@ class TVConfig {
           : {},
       keys: Map<String, dynamic>.from(yaml['keys']),
       features: FeaturesConfig.fromYaml(yaml['features']),
+      rest: yaml['rest'] != null ? RestConfig.fromYaml(yaml['rest']) : null,
       registration: yaml['registration'] != null
           ? Map<String, dynamic>.from(yaml['registration'])
           : null,
@@ -64,99 +73,80 @@ class TVConfig {
     return keys[key]?.toString();
   }
 
-  Map<String, dynamic> generatePayloadKey({
+  /// Fills the named payload template from `payloads:` with [params].
+  ///
+  /// One entry point for every payload — `remote_key`, `text_input`,
+  /// `launch_app` — since they only ever differed by the template name.
+  Map<String, dynamic> generatePayload(
+    String templateName, {
     required Map<String, dynamic> params,
   }) {
-    if (!payloads.containsKey("remote_key")) {
-      throw ArgumentError('Payload template "remote_key" not found in config.');
-    }
-
-    final template = payloads["remote_key"];
-    final templateMap = _yamlToMap(template);
-    final result = _substitute(templateMap, params);
-
-    // Convert the result to Map<String, dynamic>
-    return Map<String, dynamic>.from(result as Map);
-  }
-
-  Map<String, dynamic> generatePayloadText({
-    required Map<String, dynamic> params,
-  }) {
-    if (!payloads.containsKey("text_input")) {
-      throw ArgumentError('Payload template "text_input" not found in config.');
-    }
-
-    final template = payloads["text_input"];
-    final templateMap = _yamlToMap(template);
-    final result = _substitute(templateMap, params);
-
-    // Convert the result to Map<String, dynamic>
-    return Map<String, dynamic>.from(result as Map);
-  }
-
-  Map<String, dynamic> generatePayloadApp({
-    required Map<String, dynamic> params,
-  }) {
-    if (!payloads.containsKey("launch_app")) {
-      throw ArgumentError('Payload template "launch_app" not found in config.');
-    }
-
-    final template = payloads["launch_app"];
-    final templateMap = _yamlToMap(template);
-    final result = _substitute(templateMap, params);
-    return Map<String, dynamic>.from(result as Map);
-  }
-
-  /// Recursive helper function to traverse the map/list structure and perform substitution.
-  dynamic _substitute(dynamic templateValue, Map<String, dynamic> params) {
-    // 1. Handle Maps (e.g., entry3)
-    if (templateValue is Map) {
-      // Recursively process map entries
-      return templateValue.map(
-        (key, value) => MapEntry(key, _substitute(value, params)),
+    final template = payloads[templateName];
+    if (template == null) {
+      throw ArgumentError(
+        'Payload template "$templateName" not found in $brand config.',
       );
     }
-    // 2. Handle Lists (if present)
+
+    final result = _substitute(_yamlToMap(template), params);
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  /// True when the config declares a payload template with this name.
+  bool hasPayload(String templateName) => payloads.containsKey(templateName);
+
+  /// Recursively walks the template and substitutes `{placeholder}` strings.
+  ///
+  /// Returns [_unresolved] for a placeholder with no matching value; callers
+  /// strip those keys so the TV never receives a raw `"{placeholder}"`.
+  dynamic _substitute(dynamic templateValue, Map<String, dynamic> params) {
+    // 1. Maps — recurse, dropping entries that could not be resolved.
+    if (templateValue is Map) {
+      final result = <String, dynamic>{};
+      templateValue.forEach((key, value) {
+        final substituted = _substitute(value, params);
+        if (!identical(substituted, _unresolved)) {
+          result[key.toString()] = substituted;
+        }
+      });
+      return result;
+    }
+    // 2. Lists — recurse, dropping items that could not be resolved.
     else if (templateValue is List) {
-      // Recursively process list items
-      return templateValue.map((item) => _substitute(item, params)).toList();
+      return templateValue
+          .map((item) => _substitute(item, params))
+          .where((item) => !identical(item, _unresolved))
+          .toList();
     }
-    // 3. Handle Strings (where substitution occurs)
+    // 3. Strings — where substitution happens.
     else if (templateValue is String) {
-      // Check if the string is a substitution placeholder, e.g., "{value1}"
-      final regex = RegExp(r'^\{(.+)\}$');
-      final match = regex.firstMatch(templateValue.trim());
+      final match = RegExp(r'^\{(.+)\}$').firstMatch(templateValue.trim());
+      if (match == null) return templateValue;
 
-      if (match != null) {
-        final placeholderKey = match.group(1)!;
+      final placeholderKey = match.group(1)!;
 
-        // --- SPECIAL SUBSTITUTIONS ---
-
-        // a) Base64 Encoding Check (e.g., {value1_base64})
-        if (placeholderKey.endsWith('_base64')) {
-          final originalKey = placeholderKey.substring(
-            0,
-            placeholderKey.length - 7,
-          );
-          final value = params[originalKey];
-          if (value is String) {
-            return base64Encode(utf8.encode(value));
-          }
-          // If value is missing or not a string, return the original placeholder
-          return templateValue;
-        }
-
-        // b) Timestamp Check (e.g., {timestamp})
-        if (placeholderKey == 'timestamp') {
-          return DateTime.now().millisecondsSinceEpoch.toString();
-        }
-
-        // --- REGULAR SUBSTITUTION (e.g., {value1}) ---
-        return params[placeholderKey] ?? templateValue;
+      // a) Base64 encoding, e.g. {text_base64}
+      if (placeholderKey.endsWith('_base64')) {
+        final originalKey = placeholderKey.substring(
+          0,
+          placeholderKey.length - '_base64'.length,
+        );
+        final value = params[originalKey];
+        if (value is String) return base64Encode(utf8.encode(value));
+        return _unresolved;
       }
+
+      // b) Timestamp, e.g. {timestamp}
+      if (placeholderKey == 'timestamp') {
+        return DateTime.now().millisecondsSinceEpoch.toString();
+      }
+
+      // c) Regular substitution — a missing or null value drops the key.
+      final value = params[placeholderKey];
+      return value ?? _unresolved;
     }
 
-    // 4. Handle other types (int, bool, etc.) - return as is
+    // 4. Anything else (int, bool, …) passes through untouched.
     return templateValue;
   }
 
@@ -183,6 +173,10 @@ class ConnectionConfig {
   final String? uriTemplate;
   final int timeoutSeconds;
   final int? pingIntervalSeconds;
+
+  /// Milliseconds to leave between consecutive commands. Samsung drops keys
+  /// that arrive back to back, which is what makes fast typing lose letters.
+  final int sendDelayMs;
   final bool requiresSsl;
   final bool ignoreSslCert;
 
@@ -194,6 +188,7 @@ class ConnectionConfig {
     this.uriTemplate,
     required this.timeoutSeconds,
     this.pingIntervalSeconds,
+    this.sendDelayMs = 0,
     required this.requiresSsl,
     required this.ignoreSslCert,
   });
@@ -207,12 +202,15 @@ class ConnectionConfig {
       uriTemplate: yaml['uri_template'] as String?,
       timeoutSeconds: yaml['timeout_seconds'] as int,
       pingIntervalSeconds: yaml['ping_interval_seconds'] as int?,
+      sendDelayMs: yaml['send_delay_ms'] as int? ?? 0,
       requiresSsl: yaml['requires_ssl'] as bool? ?? false,
       ignoreSslCert: yaml['ignore_ssl_cert'] as bool? ?? false,
     );
   }
 
-  String buildUri({required String ipAddress, String? appName}) {
+  /// Builds the connection URI. [token] is the stored pairing token, injected
+  /// through the `{token_query}` placeholder when the config declares one.
+  String buildUri({required String ipAddress, String? appName, String? token}) {
     if (uriTemplate != null && uriTemplate!.isNotEmpty) {
       // Use template
       String uri = uriTemplate!
@@ -226,6 +224,11 @@ class ConnectionConfig {
         final encodedName = base64.encode(utf8.encode(appName));
         uri = uri.replaceAll('{app_name_base64}', encodedName);
       }
+
+      uri = uri.replaceAll(
+        '{token_query}',
+        (token == null || token.isEmpty) ? '' : '&token=$token',
+      );
 
       return uri;
     }
@@ -243,6 +246,20 @@ class AuthenticationConfig {
   final bool? clientKeyStorage;
   final bool? requiresDeveloperMode;
 
+  /// Message the TV sends once it accepts the connection. When set, the
+  /// service stays "connecting" until it arrives instead of assuming the open
+  /// socket means the user already approved the pairing prompt.
+  final String? readyEvent;
+
+  /// Dot path to the pairing token inside that message, e.g. `data.token`.
+  final String? tokenField;
+
+  /// Message the TV sends when the user rejects the pairing prompt.
+  final String? unauthorizedEvent;
+
+  /// Message the TV sends when nobody answered the prompt in time.
+  final String? timeoutEvent;
+
   AuthenticationConfig({
     required this.type,
     required this.requiresPairing,
@@ -250,6 +267,10 @@ class AuthenticationConfig {
     this.appNameEncoding,
     this.clientKeyStorage,
     this.requiresDeveloperMode,
+    this.readyEvent,
+    this.tokenField,
+    this.unauthorizedEvent,
+    this.timeoutEvent,
   });
 
   factory AuthenticationConfig.fromYaml(Map<dynamic, dynamic> yaml) {
@@ -260,6 +281,10 @@ class AuthenticationConfig {
       appNameEncoding: yaml['app_name_encoding'] as String?,
       clientKeyStorage: yaml['client_key_storage'] as bool?,
       requiresDeveloperMode: yaml['requires_developer_mode'] as bool?,
+      readyEvent: yaml['ready_event'] as String?,
+      tokenField: yaml['token_field'] as String?,
+      unauthorizedEvent: yaml['unauthorized_event'] as String?,
+      timeoutEvent: yaml['timeout_event'] as String?,
     );
   }
 }
@@ -301,5 +326,53 @@ class FeaturesConfig {
       supportsApps: yaml['supports_apps'] as bool? ?? false,
       supportsPowerOn: yaml['supports_power_on'] as bool? ?? false,
     );
+  }
+}
+
+/// Optional REST side of a TV API, used for the calls the WebSocket channel
+/// cannot serve (app launching on 2021+ Samsung sets, device identification
+/// during a network scan).
+class RestConfig {
+  final String scheme;
+  final int port;
+  final Map<String, String> endpoints;
+
+  RestConfig({
+    required this.scheme,
+    required this.port,
+    required this.endpoints,
+  });
+
+  factory RestConfig.fromYaml(Map<dynamic, dynamic> yaml) {
+    final endpoints = <String, String>{};
+    final rawEndpoints = yaml['endpoints'];
+    if (rawEndpoints is Map) {
+      rawEndpoints.forEach((key, value) {
+        endpoints[key.toString()] = value.toString();
+      });
+    }
+
+    return RestConfig(
+      scheme: yaml['scheme'] as String? ?? 'http',
+      port: yaml['port'] as int,
+      endpoints: endpoints,
+    );
+  }
+
+  /// Builds the URI for a named endpoint, or null when the config does not
+  /// declare it. Path placeholders are filled from [params].
+  Uri? buildUri(
+    String endpoint, {
+    required String ipAddress,
+    Map<String, String> params = const {},
+  }) {
+    var path = endpoints[endpoint];
+    if (path == null) return null;
+
+    params.forEach((key, value) {
+      path = path!.replaceAll('{$key}', Uri.encodeComponent(value));
+    });
+
+    return Uri.parse('$scheme://$ipAddress:$port$path');
   }
 }

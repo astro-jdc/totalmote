@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../config/app_theme.dart';
+
 class RemoteButton extends StatelessWidget {
   final IconData icon;
   final String? label;
@@ -22,7 +24,7 @@ class RemoteButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Material(
-          color: color ?? const Color(0xFF0f3460),
+          color: color ?? AppColors.buttonSurface,
           borderRadius: BorderRadius.circular(size / 2),
           elevation: 4,
           child: InkWell(

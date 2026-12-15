@@ -1,18 +1,21 @@
 import 'package:flutter/material.dart';
+
+import '../config/app_theme.dart';
+import '../models/tv_device.dart';
 import '../services/generic_tv_service.dart';
 import '../services/tv_service_factory.dart';
-import '../models/tv_device.dart';
-import '../widgets/connection_card.dart';
-import '../widgets/text_input_card.dart';
-import '../widgets/dpad_card.dart';
-import '../widgets/control_buttons_card.dart';
-import '../widgets/media_controls_card.dart';
-import '../widgets/remote_button.dart';
-import '../widgets/apps_card.dart';
 import '../utils/app_logger.dart';
 import '../utils/app_preferences.dart';
-import 'yaml_viewer_screen.dart';
+import '../widgets/apps_card.dart';
+import '../widgets/connection_card.dart';
+import '../widgets/control_buttons_card.dart';
+import '../widgets/dpad_card.dart';
+import '../widgets/media_controls_card.dart';
+import '../widgets/remote_button.dart';
+import '../widgets/remote_card.dart';
+import '../widgets/text_input_card.dart';
 import 'keyboard_screen.dart';
+import 'yaml_viewer_screen.dart';
 
 class RemoteControlScreen extends StatefulWidget {
   const RemoteControlScreen({super.key});
@@ -39,6 +42,18 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
   void initState() {
     super.initState();
     _loadAvailableBrands();
+  }
+
+  @override
+  void dispose() {
+    // Drop the service from the factory cache too — disposing it while the
+    // cache still holds it would hand the next caller a closed socket.
+    final brand = _selectedBrand;
+    if (brand != null) {
+      TVServiceFactory.disposeService(brand);
+    }
+    _ipController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadAvailableBrands() async {
@@ -276,13 +291,29 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
     _tvService?.sendKey(key);
   }
 
+  /// Sends [text] through the TV's own input method. Only the TV's own fields
+  /// (its search, the browser) see this.
   void _sendText(String text) {
+    _deliverText(text, () => _tvService?.sendText(text), 'Sent text: $text');
+  }
+
+  /// Types [text] as individual remote keys, which is what reaches the search
+  /// box inside Netflix, Disney+ and other apps that own their text field.
+  void _sendTextAsKeys(String text) {
+    _deliverText(
+      text,
+      () => _tvService?.sendTextAsKeys(text),
+      'Typing "$text" key by key...',
+    );
+  }
+
+  void _deliverText(String text, VoidCallback send, String confirmation) {
     try {
-      _tvService?.sendText(text);
+      send();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Sent text: $text'),
-          duration: const Duration(milliseconds: 800),
+          content: Text(confirmation),
+          duration: const Duration(milliseconds: 1200),
         ),
       );
     } catch (e) {
@@ -292,52 +323,93 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
     }
   }
 
-  void _openApp(String tvAppName) {
-    _tvService?.openApp(tvAppName);
+  /// Whether the connected TV can launch apps at all. Unknown before a brand
+  /// is selected, in which case the card is shown rather than hidden.
+  bool get _supportsApps => _tvService?.config.features.supportsApps ?? true;
+
+  Future<void> _openApp(String tvAppName) async {
+    try {
+      await _tvService?.openApp(tvAppName);
+    } catch (e) {
+      logger.e('Failed to open $tvAppName', error: e);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open $tvAppName: $e'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
   }
 
   void _showTextInputDialog() {
     final textController = TextEditingController();
 
+    void typeAsKeys() {
+      if (textController.text.isEmpty) return;
+      _sendTextAsKeys(textController.text);
+      Navigator.pop(context);
+    }
+
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Type Text'),
-        content: TextField(
-          controller: textController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Enter search text...',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (value) {
-            if (value.isNotEmpty) {
-              _sendText(value);
-              Navigator.pop(context);
-            }
-          },
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: textController,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Enter search text...',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => typeAsKeys(),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Key by key works inside app search boxes (Netflix, Disney+). '
+              'TV keyboard only works where the TV owns the field.',
+              style: TextStyle(fontSize: 12, color: Colors.white70),
+            ),
+          ],
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          TextButton(
             onPressed: () {
-              if (textController.text.isNotEmpty) {
-                _sendText(textController.text);
-                Navigator.pop(context);
-              }
+              if (textController.text.isEmpty) return;
+              _sendText(textController.text);
+              Navigator.pop(context);
             },
-            child: const Text('Send'),
+            child: const Text('TV keyboard'),
+          ),
+          ElevatedButton(
+            onPressed: typeAsKeys,
+            child: const Text('Key by key'),
           ),
         ],
       ),
     );
   }
 
-  void _openBrowser({String? url}) {
-    _tvService?.openBrowser(url: url);
+  Future<void> _openBrowser({String? url}) async {
+    try {
+      await _tvService?.openBrowser(url: url);
+    } catch (e) {
+      logger.e('Failed to open browser', error: e);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not open the browser: $e'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+    }
   }
 
   void _showBrowserDialog() {
@@ -378,13 +450,6 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
         ],
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    _tvService?.dispose();
-    _ipController.dispose();
-    super.dispose();
   }
 
   @override
@@ -446,55 +511,10 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
+          spacing: 16,
           children: [
-            // TV Brand Selector
-            Card(
-              elevation: 4,
-              color: const Color(0xFF16213e),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'TV Brand',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (_isLoadingBrands)
-                      const Center(child: CircularProgressIndicator())
-                    else
-                      DropdownButtonFormField<String>(
-                        initialValue: _selectedBrand,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          prefixIcon: Icon(Icons.tv),
-                          hintText: 'Select TV Brand', // Add hint
-                        ),
-                        items: _availableBrands.map((brand) {
-                          return DropdownMenuItem(
-                            value: brand,
-                            child: Text(brand.toUpperCase()),
-                          );
-                        }).toList(),
-                        onChanged: _isConnected
-                            ? null
-                            : (value) {
-                                if (value != null) {
-                                  _onBrandChanged(value);
-                                }
-                              },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Connection Card
+            // ── Setup: pick the brand, then reach the TV ──────────────────
+            _buildBrandSelector(),
             ConnectionCard(
               ipController: _ipController,
               isConnected: _isConnected,
@@ -505,76 +525,106 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
               onConnect: () => _connectToTV(_ipController.text),
               onDisconnect: _disconnectFromTV,
             ),
-            const SizedBox(height: 16),
 
-            // Text Input
-            TextInputCard(onShowDialog: _showTextInputDialog),
-            const SizedBox(height: 16),
-
-            // Keyboard Button
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _isConnected
-                    ? () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) =>
-                                KeyboardScreen(onSendKey: _sendKey),
-                          ),
-                        );
-                      }
-                    : null,
-                icon: const Icon(Icons.keyboard),
-                label: const Text('Open Keyboard'),
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(0, 56),
-                  backgroundColor: Colors.purple[700],
-                ),
-              ),
-            ),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: _isConnected ? _showBrowserDialog : null,
-                icon: const Icon(Icons.public),
-                label: const Text('Open Browser'),
-                style: ElevatedButton.styleFrom(
-                  minimumSize: const Size(0, 56),
-                  backgroundColor: Colors.blue[700],
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            // Power Button
+            // ── Primary controls: power, navigation, volume ───────────────
             RemoteButton(
               icon: Icons.power_settings_new,
               label: 'Power',
               onPressed: () => _sendKey('power'),
               size: 70,
-              color: Colors.red[700]!,
+              color: AppColors.danger,
             ),
-            const SizedBox(height: 24),
-
-            // D-Pad
             DPadCard(onSendKey: _sendKey),
-            const SizedBox(height: 16),
-
-            // Control Buttons
             ControlButtonsCard(onSendKey: _sendKey),
-            const SizedBox(height: 16),
 
-            // Media Controls
+            // ── Playback and apps ─────────────────────────────────────────
             MediaControlsCard(onSendKey: _sendKey),
-            const SizedBox(height: 24),
+            if (_supportsApps)
+              AppsCard(onOpenApp: _openApp)
+            else
+              const RemoteCard(
+                title: 'Streaming Apps',
+                children: [
+                  Text(
+                    'This TV cannot launch apps over the network. Use the '
+                    'D-pad to reach them on the TV itself.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  ),
+                ],
+              ),
 
-            // Streaming Apps
-            AppsCard(onOpenApp: _openApp),
-            const SizedBox(height: 24),
+            // ── Typing tools, least used, so they sit at the bottom ───────
+            TextInputCard(onShowDialog: _showTextInputDialog),
+            _buildActionButton(
+              icon: Icons.keyboard,
+              label: 'Open Keyboard',
+              color: AppColors.keyboard,
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => KeyboardScreen(onSendKey: _sendKey),
+                ),
+              ),
+            ),
+            _buildActionButton(
+              icon: Icons.public,
+              label: 'Open Browser',
+              color: AppColors.browser,
+              onPressed: _showBrowserDialog,
+            ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBrandSelector() {
+    return RemoteCard(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      title: 'TV Brand',
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _selectedBrand,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            prefixIcon: Icon(Icons.tv),
+            hintText: 'Select TV Brand',
+          ),
+          items: _availableBrands.map((brand) {
+            return DropdownMenuItem(
+              value: brand,
+              child: Text(brand.toUpperCase()),
+            );
+          }).toList(),
+          onChanged: _isConnected
+              ? null
+              : (value) {
+                  if (value != null) {
+                    _onBrandChanged(value);
+                  }
+                },
+        ),
+      ],
+    );
+  }
+
+  /// Full-width button used by the typing tools at the bottom of the remote.
+  Widget _buildActionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton.icon(
+        onPressed: _isConnected ? onPressed : null,
+        icon: Icon(icon),
+        label: Text(label),
+        style: ElevatedButton.styleFrom(
+          minimumSize: const Size(0, 56),
+          backgroundColor: color,
         ),
       ),
     );

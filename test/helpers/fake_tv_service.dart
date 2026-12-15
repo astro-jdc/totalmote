@@ -7,6 +7,7 @@ class FakeTVService extends GenericTVService {
   final List<String> sentKeys = [];
   final List<String> sentTexts = [];
   final List<String> openedApps = [];
+  final List<String?> openedBrowserUrls = [];
   bool _connected = false;
 
   FakeTVService(super.config, {required super.appName});
@@ -38,10 +39,10 @@ class FakeTVService extends GenericTVService {
   void sendText(String text) => sentTexts.add(text);
 
   @override
-  void openApp(String appId) => openedApps.add(appId);
+  Future<void> openApp(String appId) async => openedApps.add(appId);
 
   @override
-  void openBrowser({String? url}) {}
+  Future<void> openBrowser({String? url}) async => openedBrowserUrls.add(url);
 
   @override
   void dispose() {}
