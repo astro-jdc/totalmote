@@ -398,9 +398,12 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
     );
   }
 
-  Future<void> _openBrowser({String? url}) async {
+  Future<void> _openBrowser() async {
     try {
-      await _tvService?.openBrowser(url: url);
+      // URL navigation is intentionally not offered: this firmware's browser
+      // ignores a URL passed over the network (REST drops it, the WebSocket
+      // deep-link is dead), so the button just launches the browser.
+      await _tvService?.openBrowser();
     } catch (e) {
       logger.e('Failed to open browser', error: e);
       if (!mounted) return;
@@ -411,46 +414,6 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
         ),
       );
     }
-  }
-
-  void _showBrowserDialog() {
-    final controller = TextEditingController();
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Open Browser'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Enter URL (optional)',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (_) {
-            final value = controller.text.trim();
-            _openBrowser(url: value.isEmpty ? null : value);
-            Navigator.pop(ctx);
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              _openBrowser(); // No URL -> just launch
-              Navigator.pop(ctx);
-            },
-            child: const Text('Just Open'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final value = controller.text.trim();
-              _openBrowser(url: value.isEmpty ? null : value);
-              Navigator.pop(ctx);
-            },
-            child: const Text('Launch'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -575,7 +538,7 @@ class _RemoteControlScreenState extends State<RemoteControlScreen> {
               icon: Icons.public,
               label: 'Open Browser',
               color: AppColors.browser,
-              onPressed: _showBrowserDialog,
+              onPressed: _openBrowser,
             ),
           ],
         ),

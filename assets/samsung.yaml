@@ -177,7 +177,7 @@ keys:
 
 
   # Apps and Multimedia
-  browser: "org.tizen.browser"
+  browser: "3202010022079"  # "Internet" (verificado GET name:Internet); org.tizen.browser da 404 en REST
   netflix: "3201907018807"
   youtube: "111299001912"
   amazon_prime: "3201910019365"
